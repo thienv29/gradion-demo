@@ -1,0 +1,160 @@
+import type { Project, PromptItem, Step } from "./types";
+
+const MAX_CHARACTERS = 2;
+const MAX_CHAPTERS = 1;
+
+type ImageOut = { data: string; mimeType: string; interactionId: string };
+export type StepOut =
+  | { style: string; bookInteractionId: string; textInteractionId: string }
+  | { characters: PromptItem[]; textInteractionId: string }
+  | { chapters: PromptItem[]; textInteractionId: string }
+  | { images: ImageOut[]; imageInteractionId: string };
+
+export type ImageProgress = (kind: "characters" | "chapters", id: string, image: ImageOut) => void;
+export type GeminiRunner = (project: Project, step: Step, customStyle?: string, onImage?: ImageProgress) => Promise<StepOut>;
+
+let injected: GeminiRunner | null = null;
+export function setGeminiRunnerForTests(runner: GeminiRunner | null) {
+  injected = runner;
+}
+
+export async function runGeminiStep(project: Project, step: Step, customStyle?: string, onImage?: ImageProgress) {
+  return (injected || realGeminiStep)(project, step, customStyle, onImage);
+}
+
+async function realGeminiStep(project: Project, step: Step, customStyle?: string, onImage?: ImageProgress): Promise<StepOut> {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw new Error("GEMINI_API_KEY is missing");
+
+  const { GoogleGenAI } = await import("@google/genai");
+  const ai = new GoogleGenAI({ apiKey: key } as any);
+  const textModel = process.env.GEMINI_TEXT_MODEL || "gemini-3.6-flash";
+  const imageModel = process.env.GEMINI_IMAGE_MODEL || "gemini-3.1-flash-lite-image";
+  const service_tier = "standard";
+
+  if (step === "STYLE") {
+    const bookFile = await ai.files.upload({
+      file: new Blob([project.book_text], { type: "text/plain" }),
+      config: { mimeType: "text/plain", displayName: `${project.title}.txt` }
+    } as any);
+    const bookInteraction = await ai.interactions.create({
+      model: textModel,
+      input: [
+        { type: "text", text: "Here's a book, to illustrate using Nano Banana. Don't say anything for now, instructions will follow." },
+        { type: "document", uri: bookFile.uri }
+      ],
+      service_tier
+    } as any);
+    const previous_interaction_id = bookInteraction.id;
+    const styleInteraction = customStyle
+      ? await ai.interactions.create({
+          model: textModel,
+          input: `The art style will be:"${customStyle}". Keep that in mind when generating future prompts. Keep quiet for now, instructions will follow.`,
+          previous_interaction_id,
+          service_tier
+        } as any)
+      : await ai.interactions.create({
+          model: textModel,
+          input: "Can you define an art style that would fit the story but with a twist? Just give us the prompt for the art style that will be added to the future prompts.",
+          previous_interaction_id,
+          service_tier
+        } as any);
+    return {
+      style: customStyle || outputText(styleInteraction),
+      bookInteractionId: bookInteraction.id || "",
+      textInteractionId: styleInteraction.id
+    };
+  }
+
+  if (step === "CHARACTERS") {
+    const interaction = await ai.interactions.create({
+      model: textModel,
+      input: "Can you describe the main characters (only the adults) and prepare a prompt describing them with as much detail as possible so Nano Banana can generate images of them? Each prompt should be at least 50 words.",
+      previous_interaction_id: project.text_interaction_id || project.book_interaction_id || undefined,
+      response_format: jsonArrayFormat(),
+      service_tier
+    } as any);
+    return { characters: parseItems(outputText(interaction)).slice(0, MAX_CHARACTERS), textInteractionId: interaction.id };
+  }
+
+  if (step === "CHAPTERS") {
+    const interaction = await ai.interactions.create({
+      model: textModel,
+      input: "Now, for each chapter of the book, give me a prompt to illustrate what happens in it. It should be a single image, not a multi-tiled page. Be very descriptive, especially of the characters, and reuse the character prompts if they appear in the image.",
+      previous_interaction_id: project.text_interaction_id || project.book_interaction_id || undefined,
+      response_format: jsonArrayFormat(),
+      service_tier
+    } as any);
+    return { chapters: parseItems(outputText(interaction)).slice(0, MAX_CHAPTERS), textInteractionId: interaction.id };
+  }
+
+  if (step === "PORTRAITS") {
+    let last = await ai.interactions.create({
+      model: imageModel,
+      input: `Generate portrait images for this book. Follow this style: "${project.style}". Keep characters consistent. No text, no captions.`,
+      service_tier
+    } as any);
+    const images: ImageOut[] = [];
+    for (const character of project.characters) {
+      last = await ai.interactions.create({
+        model: imageModel,
+        input: `Create a 9:16 portrait illustration for ${character.name}: ${character.prompt}`,
+        previous_interaction_id: last.id,
+        service_tier
+      } as any);
+      images.push({ ...extractImage(last), interactionId: last.id });
+      onImage?.("characters", character.id, images.at(-1)!);
+    }
+    return { images, imageInteractionId: last.id };
+  }
+
+  let last: any = { id: project.image_interaction_id };
+  const images: ImageOut[] = [];
+  for (const chapter of project.chapters) {
+    last = await ai.interactions.create({
+      model: imageModel,
+      input: `Create a 16:10 chapter illustration using the previously generated characters: ${chapter.name}. ${chapter.prompt}`,
+      previous_interaction_id: last.id,
+      service_tier
+    } as any);
+    images.push({ ...extractImage(last), interactionId: last.id });
+    onImage?.("chapters", chapter.id, images.at(-1)!);
+  }
+  return { images, imageInteractionId: last.id };
+}
+
+function jsonArrayFormat() {
+  return {
+    type: "text",
+    mime_type: "application/json",
+    schema: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { name: { type: "string" }, prompt: { type: "string" } },
+        required: ["name", "prompt"]
+      }
+    }
+  };
+}
+
+function outputText(interaction: any) {
+  return interaction.output_text || interaction.outputText || interaction.steps?.at(-1)?.content?.[0]?.text || "";
+}
+
+function parseItems(text: string): PromptItem[] {
+  const parsed = JSON.parse(text);
+  if (!Array.isArray(parsed)) throw new Error("Gemini returned non-array JSON");
+  return parsed.filter((x) => x && typeof x.name === "string" && typeof x.prompt === "string");
+}
+
+function extractImage(interaction: any) {
+  const direct = interaction.output_image || interaction.outputImage;
+  if (direct?.data) return { data: direct.data, mimeType: direct.mime_type || direct.mimeType || "image/png" };
+  for (const step of [...(interaction.steps || [])].reverse()) {
+    for (const c of [...(step.content || [])].reverse()) {
+      if (c.type === "image" && c.data) return { data: c.data, mimeType: c.mime_type || c.mimeType || "image/png" };
+    }
+  }
+  throw new Error("Gemini returned no image");
+}
