@@ -2,6 +2,13 @@ import type { Project, PromptItem, Step } from "./types";
 
 const MAX_CHARACTERS = 2;
 const MAX_CHAPTERS = 1;
+const ART_DIRECTION = [
+  "You are the art director for a polished children's book illustration pipeline.",
+  "Output concise production-ready prompts, not analysis.",
+  "Keep visual continuity: same art style, lighting language, palette, camera vocabulary, and character descriptions across steps.",
+  "Image safety rule: do not create visual prompts depicting children or minors. If the story centers on a child, shift the scene to adult characters, objects, locations, clues, or aftermath.",
+  "Never ask for text, captions, labels, speech bubbles, watermarks, logos, split panels, collage pages, or multi-tile layouts."
+].join(" ");
 
 type ImageOut = { data: string; mimeType: string; interactionId: string };
 export type StepOut =
@@ -53,13 +60,13 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
     const styleInteraction = customStyle
       ? await ai.interactions.create({
           model: textModel,
-          input: `The art style will be:"${customStyle}". Keep that in mind when generating future prompts. Keep quiet for now, instructions will follow.`,
+          input: `${ART_DIRECTION}\n\nThe user-selected art style is: "${customStyle}". Keep it as the visual style for all future character and scene prompts. Reply with the exact style prompt only, no markdown.`,
           previous_interaction_id,
           service_tier
         } as any)
       : await ai.interactions.create({
           model: textModel,
-          input: "Can you define an art style that would fit the story but with a twist? Just give us the prompt for the art style that will be added to the future prompts.",
+          input: `${ART_DIRECTION}\n\nCreate one art style prompt for this book. Requirements: 45-80 words, concrete medium, palette, lighting, camera/depth, texture, mood. Fit the story while adding one memorable visual twist. Return only the style prompt as plain text, no markdown, no heading.`,
           previous_interaction_id,
           service_tier
         } as any);
@@ -74,7 +81,7 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
     onLog?.("Asking Gemini for adult character prompts as JSON.");
     const interaction = await ai.interactions.create({
       model: textModel,
-      input: "Identify the main adult characters only. Exclude all children and minors, even if they are protagonists. Return image-safe visual reference prompts for up to two adult characters who can later appear in illustrations. Each prompt should be at least 50 words and must describe only that adult character.",
+      input: `${ART_DIRECTION}\n\nUsing the established style, identify up to two visually important ADULT characters only. Exclude all children and minors, even if they are protagonists. Prefer adults who can plausibly anchor later scene illustrations. For each item return: name, and a 70-110 word full-body portrait prompt. Each prompt must include age range, ethnicity/cultural cues if present in the book, face/hair, outfit, props, posture, mood, lighting, and the established art style. Describe only that adult. No markdown.`,
       previous_interaction_id: project.text_interaction_id || project.book_interaction_id || undefined,
       response_format: jsonArrayFormat(),
       service_tier
@@ -86,7 +93,7 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
     onLog?.("Asking Gemini for chapter illustration prompts as JSON.");
     const interaction = await ai.interactions.create({
       model: textModel,
-      input: "Create one image-safe chapter illustration prompt. It must be a single wide scene, not a multi-tiled page. It must reuse the adult character references already generated when they appear. Do not depict children or minors; if the source chapter centers on a child, choose an adult-led moment, a clue/object/environment scene, or an aftermath scene instead. Return JSON with name and prompt.",
+      input: `${ART_DIRECTION}\n\nCreate exactly one image-safe chapter scene prompt for a final 16:10 illustration. It must be one coherent cinematic scene, not a montage. Reuse the generated adult character references by name when they appear. Do not depict children or minors; if the chapter centers on a child, choose an adult-led moment, an important object, a location, clue discovery, or aftermath scene instead. The prompt should be 90-140 words and include setting, composition, foreground/midground/background, lighting, mood, palette, and style continuity. Return JSON with name and prompt only.`,
       previous_interaction_id: project.text_interaction_id || project.book_interaction_id || undefined,
       response_format: jsonArrayFormat(),
       service_tier
@@ -99,7 +106,7 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
     onLog?.("Starting image-generation context for portraits.");
     let last = await ai.interactions.create({
       model: imageModel,
-      input: `Generate portrait images for this book. Follow this style: "${project.style}". Keep characters consistent. No text, no captions.`,
+      input: imageSystem(project.style || ""),
       service_tier
     } as any);
     const images: ImageOut[] = [];
@@ -107,7 +114,7 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
       onLog?.(`Generating portrait for ${character.name}.`);
       last = await ai.interactions.create({
         model: imageModel,
-        input: `Create a 9:16 portrait illustration for ${character.name}: ${character.prompt}`,
+        input: portraitPrompt(character.name, character.prompt, project.style || ""),
         previous_interaction_id: last.id,
         service_tier
       } as any);
@@ -124,7 +131,7 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
     onLog?.(`Generating chapter illustration for ${chapter.name}.`);
     last = await ai.interactions.create({
       model: imageModel,
-      input: `Create a 16:10 chapter illustration using the previously generated characters: ${chapter.name}. ${chapter.prompt}`,
+      input: scenePrompt(chapter.name, chapter.prompt, project.style || ""),
       previous_interaction_id: last.id,
       service_tier
     } as any);
@@ -146,12 +153,35 @@ async function runOpenAiImages(project: Project, step: "PORTRAITS" | "ILLUSTRATI
   const images: ImageOut[] = [];
   for (const item of items) {
     onLog?.(`Calling ${model} for ${item.name}.`);
-    const image = await openAiImage(`${project.style || ""}\n\n${item.prompt}`, base, key, model, quality, detail, size);
+    const prompt = step === "PORTRAITS" ? portraitPrompt(item.name, item.prompt, project.style || "") : scenePrompt(item.name, item.prompt, project.style || "");
+    const image = await openAiImage(prompt, base, key, model, quality, detail, size);
     const out = { ...image, interactionId: `openai-${Date.now()}` };
     images.push(out);
     onImage?.(step === "PORTRAITS" ? "characters" : "chapters", item.id, out);
   }
   return { images, imageInteractionId: images.at(-1)?.interactionId || `openai-${Date.now()}` };
+}
+
+function imageSystem(style: string) {
+  return `You are generating final artwork for a book illustration app. Style: ${style}. Keep visual continuity. No text, no captions, no watermarks, no logos, no speech bubbles, no child/minor depictions.`;
+}
+
+function portraitPrompt(name: string, prompt: string, style: string) {
+  return [
+    `Create one full-body adult character portrait of ${name}.`,
+    prompt,
+    `Style: ${style}.`,
+    "Clean single-character composition, 3/4 view, centered pose, visible face, outfit, and key props, coherent lighting, plain atmospheric background, no other people, no text, no watermark."
+  ].join("\n");
+}
+
+function scenePrompt(name: string, prompt: string, style: string) {
+  return [
+    `Create one final 16:10 wide book illustration for "${name}".`,
+    prompt,
+    `Style: ${style}.`,
+    "One coherent scene with clear foreground, midground, and background. Preserve adult character consistency if references exist. No children, no split panels, no captions, no visible text, no watermark."
+  ].join("\n");
 }
 
 async function openAiImage(prompt: string, base: string, key: string, model: string, quality: string, detail: string, size: string) {
