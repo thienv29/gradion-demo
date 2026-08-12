@@ -95,6 +95,7 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
   }
 
   if (step === "PORTRAITS") {
+    if (process.env.IMAGE_PROVIDER === "openai") return runOpenAiImages(project, "PORTRAITS", onImage, onLog);
     onLog?.("Starting image-generation context for portraits.");
     let last = await ai.interactions.create({
       model: imageModel,
@@ -116,6 +117,7 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
     return { images, imageInteractionId: last.id };
   }
 
+  if (process.env.IMAGE_PROVIDER === "openai") return runOpenAiImages(project, "ILLUSTRATIONS", onImage, onLog);
   let last: any = { id: project.image_interaction_id };
   const images: ImageOut[] = [];
   for (const chapter of project.chapters) {
@@ -130,6 +132,44 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
     onImage?.("chapters", chapter.id, images.at(-1)!);
   }
   return { images, imageInteractionId: last.id };
+}
+
+async function runOpenAiImages(project: Project, step: "PORTRAITS" | "ILLUSTRATIONS", onImage?: ImageProgress, onLog?: Progress): Promise<StepOut> {
+  const base = process.env.OPENAI_IMAGE_BASE_URL || "http://localhost:20128/v1";
+  const key = process.env.OPENAI_IMAGE_API_KEY;
+  const model = process.env.OPENAI_IMAGE_MODEL || "cx/gpt-5.5-image";
+  if (!key) throw new Error("OPENAI_IMAGE_API_KEY is missing");
+  const items = step === "PORTRAITS" ? project.characters : project.chapters;
+  const images: ImageOut[] = [];
+  for (const item of items) {
+    onLog?.(`Calling ${model} for ${item.name}.`);
+    const image = await openAiImage(`${project.style || ""}\n\n${item.prompt}`, base, key, model);
+    const out = { ...image, interactionId: `openai-${Date.now()}` };
+    images.push(out);
+    onImage?.(step === "PORTRAITS" ? "characters" : "chapters", item.id, out);
+  }
+  return { images, imageInteractionId: images.at(-1)?.interactionId || `openai-${Date.now()}` };
+}
+
+async function openAiImage(prompt: string, base: string, key: string, model: string) {
+  const res = await fetch(`${base}/images/generations`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${key}`,
+      accept: "text/event-stream"
+    },
+    body: JSON.stringify({ model, prompt, n: 1, size: "auto", quality: "auto", background: "auto", image_detail: "high", output_format: "png" })
+  });
+  if (!res.ok) throw new Error(`Image provider failed: ${res.status} ${await res.text()}`);
+  const text = await res.text();
+  const matches = [...text.matchAll(/data: (\{.*\})/g)];
+  for (const m of matches.reverse()) {
+    const json = JSON.parse(m[1]);
+    const data = json.b64_json || json.data?.[0]?.b64_json;
+    if (data) return { data, mimeType: "image/png" };
+  }
+  throw new Error("Image provider returned no b64_json");
 }
 
 function jsonArrayFormat() {

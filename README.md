@@ -29,4 +29,6 @@ Requires Node 22+ because the app uses native `node:sqlite`.
 - Server-side step lock prevents duplicate Gemini calls across refreshes, double-clicks, and second tabs.
 - The first Gemini step uploads the book as a document, then later text steps reuse the stored interaction ID.
 
+If Gemini image quota is unavailable, set `IMAGE_PROVIDER=openai` plus the `OPENAI_IMAGE_*` variables in `.env.local`. Text steps still use Gemini.
+
 Do not deploy this publicly. It is designed for local review only.
