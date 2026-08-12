@@ -21,3 +21,15 @@ Latest local output:
 # fail 0
 # duration_ms 212.68575
 ```
+
+## Manual UAT
+
+Current status:
+
+- Sign in: pass
+- Create project from pasted book text: pass
+- Style step: pass with Gemini text model
+- Characters step: pass with Gemini text model
+- Portraits / Illustrations: pending Gemini image quota/billing
+
+Once billing is enabled, rerun the same project flow through Portraits, Chapters, and Illustrations, then paste the final manual result here.

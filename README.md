@@ -28,5 +28,6 @@ Requires Node 22+ because the app uses native `node:sqlite`.
 - Gemini JS SDK Interactions API for notebook steps 1-5 only, including Gemini image generation.
 - Server-side step lock prevents duplicate Gemini calls across refreshes, double-clicks, and second tabs.
 - The first Gemini step uploads the book as a document, then later text steps reuse the stored interaction ID.
+- Notebook mapping notes are in `docs/notebook-notes.md`.
 
 Do not deploy this publicly. It is designed for local review only.
