@@ -74,7 +74,7 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
     onLog?.("Asking Gemini for adult character prompts as JSON.");
     const interaction = await ai.interactions.create({
       model: textModel,
-      input: "Can you describe the main characters (only the adults) and prepare a prompt describing them with as much detail as possible so Nano Banana can generate images of them? Each prompt should be at least 50 words.",
+      input: "Identify the main adult characters only. Exclude all children and minors, even if they are protagonists. Return image-safe visual reference prompts for up to two adult characters who can later appear in illustrations. Each prompt should be at least 50 words and must describe only that adult character.",
       previous_interaction_id: project.text_interaction_id || project.book_interaction_id || undefined,
       response_format: jsonArrayFormat(),
       service_tier
@@ -86,7 +86,7 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
     onLog?.("Asking Gemini for chapter illustration prompts as JSON.");
     const interaction = await ai.interactions.create({
       model: textModel,
-      input: "Now, for each chapter of the book, give me a prompt to illustrate what happens in it. It should be a single image, not a multi-tiled page. Be very descriptive, especially of the characters, and reuse the character prompts if they appear in the image.",
+      input: "Create one image-safe chapter illustration prompt. It must be a single wide scene, not a multi-tiled page. It must reuse the adult character references already generated when they appear. Do not depict children or minors; if the source chapter centers on a child, choose an adult-led moment, a clue/object/environment scene, or an aftermath scene instead. Return JSON with name and prompt.",
       previous_interaction_id: project.text_interaction_id || project.book_interaction_id || undefined,
       response_format: jsonArrayFormat(),
       service_tier

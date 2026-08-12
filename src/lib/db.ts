@@ -233,6 +233,18 @@ export function saveEntityImage(kind: "characters" | "chapters", id: string, pro
   getDb().prepare(`UPDATE ${kind} SET image_path=?, image_mime=?, image_interaction_id=? WHERE id=?`).run(path, mime, interactionId, id);
 }
 
+export function getProjectAssetPath(userId: string, projectId: string, file: string) {
+  if (!getProject(userId, projectId)) return null;
+  const d = getDb();
+  const row = d.prepare(`
+    SELECT image_path FROM characters WHERE project_id=? AND image_path LIKE ?
+    UNION ALL
+    SELECT image_path FROM chapters WHERE project_id=? AND image_path LIKE ?
+    LIMIT 1
+  `).get(projectId, `%/${file}`, projectId, `%/${file}`) as { image_path: string } | undefined;
+  return row?.image_path || null;
+}
+
 export function resetStaleRun(projectId: string) {
   const t = now();
   getDb().prepare("UPDATE projects SET step_state='IDLE', step_started_at=NULL, step_error=NULL, updated_at=? WHERE id=?").run(t, projectId);
