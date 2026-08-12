@@ -43,6 +43,10 @@ export function getDb() {
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), step TEXT NOT NULL,
       state TEXT NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER, error TEXT, attempt INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS step_events (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), step TEXT NOT NULL,
+      message TEXT NOT NULL, created_at INTEGER NOT NULL
+    );
   `);
   return db;
 }
@@ -123,6 +127,7 @@ function hydrateProject(row: any): Project {
   const stale = row.step_state === "RUNNING" && isStale(row.step_started_at);
   const characters = d.prepare("SELECT * FROM characters WHERE project_id=? ORDER BY sort_order").all(row.id) as any[];
   const chapters = d.prepare("SELECT * FROM chapters WHERE project_id=? ORDER BY sort_order").all(row.id) as any[];
+  const activity = d.prepare("SELECT id,step,message,created_at FROM step_events WHERE project_id=? ORDER BY created_at DESC LIMIT 20").all(row.id) as any[];
   return {
     id: row.id,
     user_id: row.user_id,
@@ -139,6 +144,7 @@ function hydrateProject(row: any): Project {
     style: row.style,
     created_at: row.created_at,
     updated_at: row.updated_at,
+    activity,
     characters: characters.map(mapEntity),
     chapters: chapters.map(mapEntity)
   };
@@ -171,6 +177,7 @@ export function beginRun(projectId: string, step: Step) {
     const attempt = ((d.prepare("SELECT max(attempt) n FROM step_runs WHERE project_id=? AND step=?").get(projectId, step) as any)?.n || 0) + 1;
     d.prepare("UPDATE projects SET step_state='RUNNING', step_started_at=?, step_error=NULL, updated_at=? WHERE id=?").run(t, t, projectId);
     d.prepare("INSERT INTO step_runs VALUES (?,?,?,?,?,?,?,?)").run(randomUUID(), projectId, step, "RUNNING", t, null, null, attempt);
+    d.prepare("INSERT INTO step_events VALUES (?,?,?,?,?)").run(randomUUID(), projectId, step, `Started ${step.toLowerCase()} attempt ${attempt}.`, t);
     d.exec("COMMIT");
     return { started: true, attempt };
   } catch (e) {
@@ -185,6 +192,7 @@ export function failRun(projectId: string, step: Step, error: unknown) {
   const d = getDb();
   d.prepare("UPDATE projects SET step_state='FAILED', step_error=?, updated_at=? WHERE id=?").run(msg, t, projectId);
   d.prepare("UPDATE step_runs SET state='FAILED', finished_at=?, error=? WHERE project_id=? AND step=? AND state='RUNNING'").run(t, msg, projectId, step);
+  d.prepare("INSERT INTO step_events VALUES (?,?,?,?,?)").run(randomUUID(), projectId, step, `Failed ${step.toLowerCase()}: ${msg}`, t);
 }
 
 export function finishRun(projectId: string, step: Step, data: any) {
@@ -209,6 +217,7 @@ export function finishRun(projectId: string, step: Step, data: any) {
       d.prepare("UPDATE projects SET image_interaction_id=?, status=?, step_state='IDLE', step_started_at=NULL, updated_at=? WHERE id=?").run(data.imageInteractionId, statusAfter(step), t, projectId);
     }
     d.prepare("UPDATE step_runs SET state='DONE', finished_at=? WHERE project_id=? AND step=? AND state='RUNNING'").run(t, projectId, step);
+    d.prepare("INSERT INTO step_events VALUES (?,?,?,?,?)").run(randomUUID(), projectId, step, `Finished ${step.toLowerCase()}.`, t);
     d.exec("COMMIT");
   } catch (e) {
     d.exec("ROLLBACK");
@@ -227,4 +236,8 @@ export function saveEntityImage(kind: "characters" | "chapters", id: string, pro
 export function resetStaleRun(projectId: string) {
   const t = now();
   getDb().prepare("UPDATE projects SET step_state='IDLE', step_started_at=NULL, step_error=NULL, updated_at=? WHERE id=?").run(t, projectId);
+}
+
+export function logStep(projectId: string, step: Step | "SYSTEM", message: string) {
+  getDb().prepare("INSERT INTO step_events VALUES (?,?,?,?,?)").run(randomUUID(), projectId, step, message, now());
 }

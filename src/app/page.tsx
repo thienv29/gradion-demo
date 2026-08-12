@@ -110,7 +110,7 @@ function Detail({ project, user, reload }: { project: Project; user: User; reloa
     reload();
   }
   return <main className="app-body"><button className="btn ghost back" onClick={() => location.hash = "#/projects"}>← Back to projects</button><h2 style={{ fontSize: 22 }}>{project.title}</h2><p className="meta" style={{ marginTop: 4 }}>Created {new Date(project.created_at).toLocaleDateString()} by {user.name}</p><Stepper idx={idx} />
-    <div className="detail-grid"><div><section className="panel"><StatusPanel project={project} current={current} running={running} style={style} setStyle={setStyle} run={run} /></section><Entities project={project} running={running} current={current?.[0]} /></div>
+    <div className="detail-grid"><div><section className="panel"><StatusPanel project={project} current={current} running={running} style={style} setStyle={setStyle} run={run} /></section><Activity project={project} /><Entities project={project} running={running} current={current?.[0]} /></div>
     <aside className="side-note"><h5>{project.style ? "Style" : "Book text"}</h5><p>{project.style || snippet(project.book_text, 220)}</p>{!project.style && <button className="btn ghost" onClick={() => setModal(true)}>Read full text →</button>}</aside></div>
     {modal && <div className="modal" onClick={() => setModal(false)}><div className="modal-box" onClick={(e) => e.stopPropagation()}><div className="modal-head"><h4>Full book text</h4><button className="btn ghost" onClick={() => setModal(false)}>Close</button></div><div className="modal-body">{project.book_text}</div></div></div>}
   </main>;
@@ -125,6 +125,10 @@ function StatusPanel({ project, current, running, style, setStyle, run }: any) {
 
 function Entities({ project, running, current }: { project: Project; running: boolean; current?: string }) {
   return <>{project.chapters.length > 0 && <Block title={`Chapters (${project.chapters.length})`} items={project.chapters} kind="chapter" generating={running && current === "ILLUSTRATIONS"} />}{project.characters.length > 0 && <Block title={`Characters (${project.characters.length})`} items={project.characters} kind="character" generating={running && current === "PORTRAITS"} />}</>;
+}
+function Activity({ project }: { project: Project }) {
+  if (!project.activity.length) return null;
+  return <section className="activity"><h3>Activity</h3>{project.activity.slice(0, 8).map((event) => <div className="activity-row" key={event.id}><span className="meta">{new Date(event.created_at).toLocaleTimeString()}</span><span>{event.message}</span></div>)}</section>;
 }
 function Block({ title, items, kind, generating }: any) { return <><div className="entity-title"><h3>{title}</h3></div><div className={`entity-grid ${kind === "chapter" ? "chapter" : ""}`}>{items.map((x: any) => <div className="entity-card" key={x.id}><div className={`art ${kind === "chapter" ? "chapter" : ""} ${x.image_url ? "" : "pending"}`}>{x.image_url ? <img src={x.image_url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : generating ? <><span className="spinner" /></> : <span className="meta">Not generated yet</span>}</div><div className="entity-body"><h5>{x.name}</h5><p>{x.prompt}</p></div></div>)}</div></>; }
 function Stepper({ idx }: { idx: number }) { return <div className="stepper">{STEPS.map((s, i) => <FragmentStep key={s[0]} i={i} idx={idx} label={s[1]} />)}</div>; }

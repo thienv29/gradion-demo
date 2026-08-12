@@ -23,8 +23,16 @@ export type Project = {
   style: string | null;
   created_at: number;
   updated_at: number;
+  activity: StepEvent[];
   characters: Character[];
   chapters: Chapter[];
+};
+
+export type StepEvent = {
+  id: string;
+  step: Step | "SYSTEM";
+  message: string;
+  created_at: number;
 };
 
 export type Character = {

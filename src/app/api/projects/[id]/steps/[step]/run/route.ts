@@ -1,6 +1,6 @@
 import { bad, json } from "@/lib/api";
 import { currentUser } from "@/lib/auth";
-import { beginRun, failRun, finishRun, getProject, getProjectById, resetStaleRun, saveEntityImage } from "@/lib/db";
+import { beginRun, failRun, finishRun, getProject, getProjectById, logStep, resetStaleRun, saveEntityImage } from "@/lib/db";
 import { runGeminiStep } from "@/lib/gemini";
 import { STEPS, type Step } from "@/lib/types";
 
@@ -18,6 +18,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const run = beginRun(id, step);
   if (!run.started) return json({ project: getProject(user.id, id), duplicate: true });
 
+  logStep(id, step, "Queued Gemini work in the background.");
   void processRun(id, step, customStyle);
   return json({ project: getProject(user.id, id) });
 }
@@ -25,9 +26,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 async function processRun(id: string, step: Step, customStyle?: string) {
   try {
     const before = getProjectById(id)!;
-    const out = await runGeminiStep(before, step, customStyle, (kind, entityId, img) => {
-      saveEntityImage(kind, entityId, id, img.data, img.mimeType, img.interactionId);
-    });
+    logStep(id, step, "Preparing Gemini request.");
+    const out = await runGeminiStep(
+      before,
+      step,
+      customStyle,
+      (kind, entityId, img) => {
+        saveEntityImage(kind, entityId, id, img.data, img.mimeType, img.interactionId);
+        logStep(id, step, `Saved ${kind === "characters" ? "portrait" : "illustration"} ${entityId.slice(0, 8)}.`);
+      },
+      (message) => logStep(id, step, message)
+    );
+    logStep(id, step, "Persisting Gemini results.");
     finishRun(id, step, out);
   } catch (e) {
     failRun(id, step, e);

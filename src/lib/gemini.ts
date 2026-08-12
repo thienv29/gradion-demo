@@ -10,19 +10,20 @@ export type StepOut =
   | { chapters: PromptItem[]; textInteractionId: string }
   | { images: ImageOut[]; imageInteractionId: string };
 
+export type Progress = (message: string) => void;
 export type ImageProgress = (kind: "characters" | "chapters", id: string, image: ImageOut) => void;
-export type GeminiRunner = (project: Project, step: Step, customStyle?: string, onImage?: ImageProgress) => Promise<StepOut>;
+export type GeminiRunner = (project: Project, step: Step, customStyle?: string, onImage?: ImageProgress, onLog?: Progress) => Promise<StepOut>;
 
 let injected: GeminiRunner | null = null;
 export function setGeminiRunnerForTests(runner: GeminiRunner | null) {
   injected = runner;
 }
 
-export async function runGeminiStep(project: Project, step: Step, customStyle?: string, onImage?: ImageProgress) {
-  return (injected || realGeminiStep)(project, step, customStyle, onImage);
+export async function runGeminiStep(project: Project, step: Step, customStyle?: string, onImage?: ImageProgress, onLog?: Progress) {
+  return (injected || realGeminiStep)(project, step, customStyle, onImage, onLog);
 }
 
-async function realGeminiStep(project: Project, step: Step, customStyle?: string, onImage?: ImageProgress): Promise<StepOut> {
+async function realGeminiStep(project: Project, step: Step, customStyle?: string, onImage?: ImageProgress, onLog?: Progress): Promise<StepOut> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("GEMINI_API_KEY is missing");
 
@@ -33,10 +34,12 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
   const service_tier = "standard";
 
   if (step === "STYLE") {
+    onLog?.("Uploading book text to Gemini Files API.");
     const bookFile = await ai.files.upload({
       file: new Blob([project.book_text], { type: "text/plain" }),
       config: { mimeType: "text/plain", displayName: `${project.title}.txt` }
     } as any);
+    onLog?.("Starting book context interaction.");
     const bookInteraction = await ai.interactions.create({
       model: textModel,
       input: [
@@ -46,6 +49,7 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
       service_tier
     } as any);
     const previous_interaction_id = bookInteraction.id;
+    onLog?.(customStyle ? "Registering user-supplied style." : "Asking Gemini to propose an art style.");
     const styleInteraction = customStyle
       ? await ai.interactions.create({
           model: textModel,
@@ -67,6 +71,7 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
   }
 
   if (step === "CHARACTERS") {
+    onLog?.("Asking Gemini for adult character prompts as JSON.");
     const interaction = await ai.interactions.create({
       model: textModel,
       input: "Can you describe the main characters (only the adults) and prepare a prompt describing them with as much detail as possible so Nano Banana can generate images of them? Each prompt should be at least 50 words.",
@@ -78,6 +83,7 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
   }
 
   if (step === "CHAPTERS") {
+    onLog?.("Asking Gemini for chapter illustration prompts as JSON.");
     const interaction = await ai.interactions.create({
       model: textModel,
       input: "Now, for each chapter of the book, give me a prompt to illustrate what happens in it. It should be a single image, not a multi-tiled page. Be very descriptive, especially of the characters, and reuse the character prompts if they appear in the image.",
@@ -89,6 +95,7 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
   }
 
   if (step === "PORTRAITS") {
+    onLog?.("Starting image-generation context for portraits.");
     let last = await ai.interactions.create({
       model: imageModel,
       input: `Generate portrait images for this book. Follow this style: "${project.style}". Keep characters consistent. No text, no captions.`,
@@ -96,6 +103,7 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
     } as any);
     const images: ImageOut[] = [];
     for (const character of project.characters) {
+      onLog?.(`Generating portrait for ${character.name}.`);
       last = await ai.interactions.create({
         model: imageModel,
         input: `Create a 9:16 portrait illustration for ${character.name}: ${character.prompt}`,
@@ -111,6 +119,7 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
   let last: any = { id: project.image_interaction_id };
   const images: ImageOut[] = [];
   for (const chapter of project.chapters) {
+    onLog?.(`Generating chapter illustration for ${chapter.name}.`);
     last = await ai.interactions.create({
       model: imageModel,
       input: `Create a 16:10 chapter illustration using the previously generated characters: ${chapter.name}. ${chapter.prompt}`,
