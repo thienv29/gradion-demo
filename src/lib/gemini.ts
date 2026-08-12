@@ -155,7 +155,7 @@ async function runOpenAiImages(project: Project, step: "PORTRAITS" | "ILLUSTRATI
     onLog?.(`Calling ${model} for ${item.name}.`);
     const prompt = step === "PORTRAITS" ? portraitPrompt(item.name, item.prompt, project.style || "") : scenePrompt(item.name, item.prompt, project.style || "");
     const refImage = step === "ILLUSTRATIONS" ? firstReferenceImage(project) : undefined;
-    if (refImage) onLog?.("Using first portrait as reference image for scene consistency.");
+    if (refImage) onLog?.("Using portrait reference image for scene consistency.");
     const image = await openAiImage(prompt, base, key, model, quality, detail, size, refImage);
     const out = { ...image, interactionId: `openai-${Date.now()}` };
     images.push(out);
@@ -209,6 +209,9 @@ async function openAiImage(prompt: string, base: string, key: string, model: str
 
 function firstReferenceImage(project: Project) {
   const base = process.env.APP_BASE_URL || "http://localhost:3000";
+  if (process.env.OPENAI_REF_IMAGE_MODE !== "single" && project.characters.filter((character) => character.image_url).length > 1) {
+    return new URL(`/api/public-assets/${project.id}/contact-sheet.svg`, base).toString();
+  }
   const first = project.characters.find((character) => character.image_url);
   const publicPath = first?.image_url?.replace("/api/assets/", "/api/public-assets/");
   return publicPath ? new URL(publicPath, base).toString() : undefined;

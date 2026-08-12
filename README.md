@@ -30,5 +30,6 @@ Requires Node 22+ because the app uses native `node:sqlite`.
 - The first Gemini step uploads the book as a document, then later text steps reuse the stored interaction ID.
 
 If Gemini image quota is unavailable, set `IMAGE_PROVIDER=openai` plus the `OPENAI_IMAGE_*` variables in `.env.local`. Text steps still use Gemini.
+For chapter illustrations, the OpenAI-compatible fallback sends a local contact-sheet reference URL when two portraits exist.
 
 Do not deploy this publicly. It is designed for local review only.
