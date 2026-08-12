@@ -235,6 +235,14 @@ export function saveEntityImage(kind: "characters" | "chapters", id: string, pro
 
 export function getProjectAssetPath(userId: string, projectId: string, file: string) {
   if (!getProject(userId, projectId)) return null;
+  return findAssetPath(projectId, file);
+}
+
+export function getPublicProjectAssetPath(projectId: string, file: string) {
+  return findAssetPath(projectId, file);
+}
+
+function findAssetPath(projectId: string, file: string) {
   const d = getDb();
   const row = d.prepare(`
     SELECT image_path FROM characters WHERE project_id=? AND image_path LIKE ?

@@ -154,7 +154,9 @@ async function runOpenAiImages(project: Project, step: "PORTRAITS" | "ILLUSTRATI
   for (const item of items) {
     onLog?.(`Calling ${model} for ${item.name}.`);
     const prompt = step === "PORTRAITS" ? portraitPrompt(item.name, item.prompt, project.style || "") : scenePrompt(item.name, item.prompt, project.style || "");
-    const image = await openAiImage(prompt, base, key, model, quality, detail, size);
+    const refImage = step === "ILLUSTRATIONS" ? firstReferenceImage(project) : undefined;
+    if (refImage) onLog?.("Using first portrait as reference image for scene consistency.");
+    const image = await openAiImage(prompt, base, key, model, quality, detail, size, refImage);
     const out = { ...image, interactionId: `openai-${Date.now()}` };
     images.push(out);
     onImage?.(step === "PORTRAITS" ? "characters" : "chapters", item.id, out);
@@ -184,7 +186,7 @@ function scenePrompt(name: string, prompt: string, style: string) {
   ].join("\n");
 }
 
-async function openAiImage(prompt: string, base: string, key: string, model: string, quality: string, detail: string, size: string) {
+async function openAiImage(prompt: string, base: string, key: string, model: string, quality: string, detail: string, size: string, image?: string) {
   const res = await fetch(`${base}/images/generations`, {
     method: "POST",
     headers: {
@@ -192,7 +194,7 @@ async function openAiImage(prompt: string, base: string, key: string, model: str
       authorization: `Bearer ${key}`,
       accept: "text/event-stream"
     },
-    body: JSON.stringify({ model, prompt, n: 1, size, quality, background: "auto", image_detail: detail, output_format: "png" })
+    body: JSON.stringify({ model, prompt, n: 1, size, quality, background: "auto", image_detail: detail, output_format: "png", ...(image ? { image } : {}) })
   });
   if (!res.ok) throw new Error(`Image provider failed: ${res.status} ${await res.text()}`);
   const text = await res.text();
@@ -203,6 +205,13 @@ async function openAiImage(prompt: string, base: string, key: string, model: str
     if (data) return { data, mimeType: "image/png" };
   }
   throw new Error("Image provider returned no b64_json");
+}
+
+function firstReferenceImage(project: Project) {
+  const base = process.env.APP_BASE_URL || "http://localhost:3000";
+  const first = project.characters.find((character) => character.image_url);
+  const publicPath = first?.image_url?.replace("/api/assets/", "/api/public-assets/");
+  return publicPath ? new URL(publicPath, base).toString() : undefined;
 }
 
 function jsonArrayFormat() {
