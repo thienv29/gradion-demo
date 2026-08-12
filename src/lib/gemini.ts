@@ -6,7 +6,6 @@ const ART_DIRECTION = [
   "You are the art director for a polished children's book illustration pipeline.",
   "Output concise production-ready prompts, not analysis.",
   "Keep visual continuity: same art style, lighting language, palette, camera vocabulary, and character descriptions across steps.",
-  "Image safety rule: do not create visual prompts depicting children or minors. If the story centers on a child, shift the scene to adult characters, objects, locations, clues, or aftermath.",
   "Never ask for text, captions, labels, speech bubbles, watermarks, logos, split panels, collage pages, or multi-tile layouts."
 ].join(" ");
 
@@ -93,7 +92,7 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
     onLog?.("Asking Gemini for chapter illustration prompts as JSON.");
     const interaction = await ai.interactions.create({
       model: textModel,
-      input: `${ART_DIRECTION}\n\nCreate exactly one image-safe chapter scene prompt for a final 16:10 illustration. It must be one coherent cinematic scene, not a montage. Reuse the generated adult character references by name when they appear. Do not depict children or minors; if the chapter centers on a child, choose an adult-led moment, an important object, a location, clue discovery, or aftermath scene instead. The prompt should be 90-140 words and include setting, composition, foreground/midground/background, lighting, mood, palette, and style continuity. Return JSON with name and prompt only.`,
+      input: `${ART_DIRECTION}\n\nCreate exactly one chapter scene prompt for a final 16:10 illustration. It must be one coherent cinematic scene, not a montage. Reuse the generated character references by name when they appear, and describe any additional story characters only as needed for the scene. The prompt should be 90-140 words and include setting, composition, foreground/midground/background, lighting, mood, palette, and style continuity. Return JSON with name and prompt only.`,
       previous_interaction_id: project.text_interaction_id || project.book_interaction_id || undefined,
       response_format: jsonArrayFormat(),
       service_tier
@@ -102,7 +101,6 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
   }
 
   if (step === "PORTRAITS") {
-    if (process.env.IMAGE_PROVIDER === "openai") return runOpenAiImages(project, "PORTRAITS", onImage, onLog);
     onLog?.("Starting image-generation context for portraits.");
     let last = await ai.interactions.create({
       model: imageModel,
@@ -124,7 +122,6 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
     return { images, imageInteractionId: last.id };
   }
 
-  if (process.env.IMAGE_PROVIDER === "openai") return runOpenAiImages(project, "ILLUSTRATIONS", onImage, onLog);
   let last: any = { id: project.image_interaction_id };
   const images: ImageOut[] = [];
   for (const chapter of project.chapters) {
@@ -141,31 +138,8 @@ async function realGeminiStep(project: Project, step: Step, customStyle?: string
   return { images, imageInteractionId: last.id };
 }
 
-async function runOpenAiImages(project: Project, step: "PORTRAITS" | "ILLUSTRATIONS", onImage?: ImageProgress, onLog?: Progress): Promise<StepOut> {
-  const base = process.env.OPENAI_IMAGE_BASE_URL || "http://localhost:20128/v1";
-  const key = process.env.OPENAI_IMAGE_API_KEY;
-  const model = process.env.OPENAI_IMAGE_MODEL || "cx/gpt-5.5-image";
-  const quality = process.env.OPENAI_IMAGE_QUALITY || "low";
-  const detail = process.env.OPENAI_IMAGE_DETAIL || "low";
-  const size = process.env.OPENAI_IMAGE_SIZE || "1024x1024";
-  if (!key) throw new Error("OPENAI_IMAGE_API_KEY is missing");
-  const items = step === "PORTRAITS" ? project.characters : project.chapters;
-  const images: ImageOut[] = [];
-  for (const item of items) {
-    onLog?.(`Calling ${model} for ${item.name}.`);
-    const prompt = step === "PORTRAITS" ? portraitPrompt(item.name, item.prompt, project.style || "") : scenePrompt(item.name, item.prompt, project.style || "");
-    const refImage = step === "ILLUSTRATIONS" ? firstReferenceImage(project) : undefined;
-    if (refImage) onLog?.("Using portrait reference image for scene consistency.");
-    const image = await openAiImage(prompt, base, key, model, quality, detail, size, refImage);
-    const out = { ...image, interactionId: `openai-${Date.now()}` };
-    images.push(out);
-    onImage?.(step === "PORTRAITS" ? "characters" : "chapters", item.id, out);
-  }
-  return { images, imageInteractionId: images.at(-1)?.interactionId || `openai-${Date.now()}` };
-}
-
 function imageSystem(style: string) {
-  return `You are generating final artwork for a book illustration app. Style: ${style}. Keep visual continuity. No text, no captions, no watermarks, no logos, no speech bubbles, no child/minor depictions.`;
+  return `You are generating final artwork for a book illustration app. Style: ${style}. Keep visual continuity. No text, no captions, no watermarks, no logos, no speech bubbles.`;
 }
 
 function portraitPrompt(name: string, prompt: string, style: string) {
@@ -182,39 +156,8 @@ function scenePrompt(name: string, prompt: string, style: string) {
     `Create one final 16:10 wide book illustration for "${name}".`,
     prompt,
     `Style: ${style}.`,
-    "One coherent scene with clear foreground, midground, and background. Preserve adult character consistency if references exist. No children, no split panels, no captions, no visible text, no watermark."
+    "One coherent scene with clear foreground, midground, and background. Preserve character consistency if references exist. No split panels, no captions, no visible text, no watermark."
   ].join("\n");
-}
-
-async function openAiImage(prompt: string, base: string, key: string, model: string, quality: string, detail: string, size: string, image?: string) {
-  const res = await fetch(`${base}/images/generations`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${key}`,
-      accept: "text/event-stream"
-    },
-    body: JSON.stringify({ model, prompt, n: 1, size, quality, background: "auto", image_detail: detail, output_format: "png", ...(image ? { image } : {}) })
-  });
-  if (!res.ok) throw new Error(`Image provider failed: ${res.status} ${await res.text()}`);
-  const text = await res.text();
-  const matches = [...text.matchAll(/data: (\{.*\})/g)];
-  for (const m of matches.reverse()) {
-    const json = JSON.parse(m[1]);
-    const data = json.b64_json || json.data?.[0]?.b64_json;
-    if (data) return { data, mimeType: "image/png" };
-  }
-  throw new Error("Image provider returned no b64_json");
-}
-
-function firstReferenceImage(project: Project) {
-  const base = process.env.APP_BASE_URL || "http://localhost:3000";
-  if (process.env.OPENAI_REF_IMAGE_MODE !== "single" && project.characters.filter((character) => character.image_url).length > 1) {
-    return new URL(`/api/public-assets/${project.id}/contact-sheet.svg`, base).toString();
-  }
-  const first = project.characters.find((character) => character.image_url);
-  const publicPath = first?.image_url?.replace("/api/assets/", "/api/public-assets/");
-  return publicPath ? new URL(publicPath, base).toString() : undefined;
 }
 
 function jsonArrayFormat() {

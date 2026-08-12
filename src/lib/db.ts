@@ -238,15 +238,6 @@ export function getProjectAssetPath(userId: string, projectId: string, file: str
   return findAssetPath(projectId, file);
 }
 
-export function getPublicProjectAssetPath(projectId: string, file: string) {
-  return findAssetPath(projectId, file);
-}
-
-export function getPublicCharacterAssetFiles(projectId: string) {
-  const rows = getDb().prepare("SELECT image_path FROM characters WHERE project_id=? AND image_path IS NOT NULL ORDER BY sort_order LIMIT 2").all(projectId) as { image_path: string }[];
-  return rows.map((row) => row.image_path.split("/").pop()!).filter(Boolean);
-}
-
 function findAssetPath(projectId: string, file: string) {
   const d = getDb();
   const row = d.prepare(`
