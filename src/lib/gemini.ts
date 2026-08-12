@@ -138,12 +138,15 @@ async function runOpenAiImages(project: Project, step: "PORTRAITS" | "ILLUSTRATI
   const base = process.env.OPENAI_IMAGE_BASE_URL || "http://localhost:20128/v1";
   const key = process.env.OPENAI_IMAGE_API_KEY;
   const model = process.env.OPENAI_IMAGE_MODEL || "cx/gpt-5.5-image";
+  const quality = process.env.OPENAI_IMAGE_QUALITY || "low";
+  const detail = process.env.OPENAI_IMAGE_DETAIL || "low";
+  const size = process.env.OPENAI_IMAGE_SIZE || "1024x1024";
   if (!key) throw new Error("OPENAI_IMAGE_API_KEY is missing");
   const items = step === "PORTRAITS" ? project.characters : project.chapters;
   const images: ImageOut[] = [];
   for (const item of items) {
     onLog?.(`Calling ${model} for ${item.name}.`);
-    const image = await openAiImage(`${project.style || ""}\n\n${item.prompt}`, base, key, model);
+    const image = await openAiImage(`${project.style || ""}\n\n${item.prompt}`, base, key, model, quality, detail, size);
     const out = { ...image, interactionId: `openai-${Date.now()}` };
     images.push(out);
     onImage?.(step === "PORTRAITS" ? "characters" : "chapters", item.id, out);
@@ -151,7 +154,7 @@ async function runOpenAiImages(project: Project, step: "PORTRAITS" | "ILLUSTRATI
   return { images, imageInteractionId: images.at(-1)?.interactionId || `openai-${Date.now()}` };
 }
 
-async function openAiImage(prompt: string, base: string, key: string, model: string) {
+async function openAiImage(prompt: string, base: string, key: string, model: string, quality: string, detail: string, size: string) {
   const res = await fetch(`${base}/images/generations`, {
     method: "POST",
     headers: {
@@ -159,7 +162,7 @@ async function openAiImage(prompt: string, base: string, key: string, model: str
       authorization: `Bearer ${key}`,
       accept: "text/event-stream"
     },
-    body: JSON.stringify({ model, prompt, n: 1, size: "auto", quality: "auto", background: "auto", image_detail: "high", output_format: "png" })
+    body: JSON.stringify({ model, prompt, n: 1, size, quality, background: "auto", image_detail: detail, output_format: "png" })
   });
   if (!res.ok) throw new Error(`Image provider failed: ${res.status} ${await res.text()}`);
   const text = await res.text();
